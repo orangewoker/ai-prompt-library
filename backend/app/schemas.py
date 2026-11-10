@@ -51,6 +51,19 @@ class AssetPatch(BaseModel):
     category_id: int | None = None
 
 
+class ReanalyzeIn(BaseModel):
+    provider_id: int | None = None
+    model_name: str | None = None
+    prompt_profile_id: int | None = None
+
+
+class GenerateImageIn(BaseModel):
+    provider_id: int
+    model_name: str = Field(min_length=1, max_length=300)
+    # 用于检测打开对话框后素材被其他客户端修改，避免生成结果对应错误的提示词。
+    prompt_text: str | None = None
+
+
 class RandomIn(BaseModel):
     category_ids: list[int] = Field(min_length=1)
     count: int = Field(default=1, ge=1, le=100)

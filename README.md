@@ -1,123 +1,88 @@
-# AI Prompt Library
+# AI Prompt Library · AI-Lib
 
-AI Prompt Library 是一个可自托管的图片提示词素材库：上传图片，调用 OpenAI Compatible 视觉模型提取完整提示词，把图片、原始分析和可编辑提示词长期绑定管理，并通过 ComfyUI 或 AI-Lib iOS 客户端复用素材。
+自托管的图片与提示词素材库。图片、AI 反推原文、可编辑提示词长期绑定，支持在 Web、Windows、iPhone、浏览器采集器和 ComfyUI 工作流之间复用。
+
+[安装部署说明](docs/installation.md) · [下载安装包](https://github.com/orangewoker/ai-prompt-library/releases) · [素材写入 API](docs/asset-write-api.md) · [分类 ZIP](docs/category-zip.md)
+
+## 各端组成
+
+| 组件 | 功能 | 源码与说明 |
+| --- | --- | --- |
+| 服务端 + Web | 图库、上传、视觉反推、生图、分类/权限、模型/模板、任务和备份 | `backend/`、`frontend/`；[部署说明](docs/installation.md#2-服务端windows--linux--nas-docker) |
+| Windows 10/11 x64 | 托盘、手动剪贴板采集、在线图库、复制提示词 | [windows_client](windows_client/README.md) |
+| Chrome / Edge 扩展 | 网页悬浮采集、批量采集、剪贴板导入、异步结果 | [browser_extension](browser_extension/README.md) |
+| ComfyUI 节点 | 多分类随机抽取完整提示词、按素材 ID 读取 | [ComfyUI-VisualPromptLibrary](comfyui_plugin/ComfyUI-VisualPromptLibrary/README.md) |
+| iOS（历史版本，本次不发布） | 上传分析、素材管理、随机抽取、管理员功能、相册保存 | [ios 分支](https://github.com/orangewoker/ai-prompt-library/tree/ios/mobile/ai_lib_ios) |
+
+本次发布的服务端、Windows、浏览器扩展和 ComfyUI 源码统一位于 `main` 分支。iOS 源码与历史构建流程保留在 `ios` 分支，本次不修改或构建 iOS。当前没有 Android 客户端安装包。
 
 ## 功能
 
-- 图片单选、多选、文件夹导入和粘贴上传
-- 图片压缩、缩略图、SHA256 去重和后台分析任务
-- 分类素材库、搜索、编辑、恢复 AI 原文、重新分析和删除
-- 多分类随机抽取完整提示词，支持可复现 Seed
-- OpenAI Compatible Provider，兼容 LM Studio 等服务
-- 管理员账号、分类权限、系统提示词模板、ComfyUI 密钥和备份导出
-- 支持多个 ComfyUI 访问密钥，并为每个密钥限制可访问分类
-- ComfyUI 中文节点：随机抽取、指定素材
-- AI-Lib iOS 客户端：图片分析、服务端管理、长按保存素材到相册
+- 单张、多图、文件夹和粘贴上传，压缩、缩略图、SHA256 去重。
+- 调用 OpenAI 兼容视觉模型异步反推；原文与人工修改分开保存，可恢复原文、重新分析。
+- 图片可以不反推先入库；支持图文一起保存、仅图片、仅提示词及后续补图。
+- 从素材提示词调用兼容的生图接口，预览、下载、补图或另存新素材，不覆盖已有图片。
+- 分类、搜索、编辑、权限管理，多个 ComfyUI 密钥可各自限制分类。
+- 分类导出图片 + UTF-8 TXT ZIP，配对导入、重复项预览、分批进度，不触发 AI 反推。
+- 多分类随机抽取完整素材提示词，支持 Seed，不跨图拼接。
+- 支持 LM Studio 等兼容服务，客户端共用服务端，不需要各自安装模型。
+
+## 快速启动服务端
+
+先安装 Docker（Linux 容器）与 Compose v2，下载服务端安装包或克隆仓库。
+
+```powershell
+git clone https://github.com/orangewoker/ai-prompt-library.git
+cd ai-prompt-library
+# PowerShell 7：生成随机管理员密码和访问密钥，不覆盖已有 .env
+pwsh -File ./scripts/initialize.ps1
+docker compose up -d --build
+```
+
+Linux/NAS：复制 `.env.example` 为 `.env`，修改三个密码/密钥后执行 `docker compose up -d --build`。浏览器访问 `http://服务器IP:8765`，账号和密码见 `.env`。客户端服务地址只填根地址，不附加 `/api/v1`。
+
+Windows、扩展、ComfyUI 与 iOS 的安装、连接、升级、卸载、模型配置和常见问题见 **[完整安装说明](docs/installation.md)**。发行附件位于 **Releases**，不把 EXE、私人图库或数据库提交进源码。
 
 ## 预览
 
-### AI-Lib iOS 仪表盘
+### iOS 仪表盘与素材库
 
 ![AI-Lib iOS 仪表盘](docs/previews/ios-dashboard.png)
-
-### AI-Lib iOS 素材库
-
 ![AI-Lib iOS 素材库](docs/previews/ios-library.png)
 
-## 快速启动
-
-复制示例环境变量并修改密码和密钥：
-
-```powershell
-Copy-Item .env.example .env
-# 编辑 .env，至少修改 ADMIN_PASSWORD、API_KEY、COMFYUI_API_KEY
-docker compose up -d --build
-docker compose ps
-```
-
-浏览器访问 `http://localhost:8765`。默认账号名由 `ADMIN_USERNAME` 设置，首次运行后请立即修改示例密码。
-
-数据持久化在 `./data`，包括 SQLite、图片、缩略图、备份和导出文件。不要提交 `.env`、`data/`、`release/` 或任何真实密钥。
+其他端展示图与模型兼容性资料需求见 [截图清单](docs/screenshots.md)。不需要提供模型权重；未实测的模型不作为兼容性承诺。
 
 ## 本地开发
 
-后端需要 Python 3.12：
+Python 3.12、Node.js 22；Windows 客户端需要 .NET 8 SDK，iOS 需要 Flutter，iOS 二进制编译需要 macOS/Xcode。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r backend/requirements.txt
-$env:DATA_DIR = "$PWD\data"
+$env:DATA_DIR = "$PWD/data"
+# 先配置 .env 中的密码与密钥
 uvicorn backend.app.main:app --reload --port 8765
 ```
 
-前端另开终端：
+另开终端：
 
 ```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Vite 开发服务器会把 `/api` 和 `/media` 转发到后端。
+Vite 将 `/api` 和 `/media` 转发到后端。测试命令及贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-## AI Provider
+## 数据与权限
 
-Provider 使用 OpenAI Compatible API。Docker 中连接宿主机服务时使用 Docker 可解析的宿主机地址；直接在宿主机开发时使用服务实际监听地址。API Key 只在服务端保存，网页和 iOS 客户端只显示掩码。
+- 服务端数据在 `data/`，部署配置在 `.env`；升级前备份二者，不上传 GitHub。
+- Provider Key 由服务端保存，客户端显示掩码。数据库备份包含敏感配置，请妥善保管。
+- 客户端优先使用按分类限制的访问密钥；模型 Provider Key 不可代替图库访问密钥。
+- ComfyUI 工作流会保存节点凭据，分享工作流和截图前清空密钥。
+- 扩展凭据存于浏览器本地，Windows 密钥以当前用户 DPAPI 加密。详见各端 README 与 [SECURITY.md](SECURITY.md)。
 
-上传素材时选择分类、Provider、模型和提示词模板。上传请求不会等待模型分析，后台 Job 完成后会写入 `ai_original_text` 和 `prompt_text`。
+## 开源许可
 
-## ComfyUI 插件
-
-插件目录：`comfyui_plugin/ComfyUI-VisualPromptLibrary`。
-
-```bash
-pip install -r comfyui_plugin/ComfyUI-VisualPromptLibrary/requirements.txt
-```
-
-将插件目录复制到 `ComfyUI/custom_nodes/` 并重启 ComfyUI。服务器地址填写部署服务的根地址，不要附加 `/api/v1`；API Key 使用网页“系统设置”中为该工作流创建的 ComfyUI 密钥。密钥可以限制到一个或多个分类，留空分类表示全部分类。
-
-## AI-Lib iOS
-
-完整工程位于 `ios` 分支的 `mobile/ai_lib_ios`。iPhone 不能访问电脑的 `127.0.0.1`，请在客户端填写服务端所在电脑或 NAS 的局域网地址。客户端支持上传分析、素材编辑、Provider/模板/分类/任务/用户管理、备份导出和长按保存图片到系统相册。
-
-Windows 本地检查：
-
-```powershell
-git switch ios
-cd mobile/ai_lib_ios
-flutter pub get
-flutter analyze --no-pub
-flutter test --no-pub
-```
-
-iOS 未签名 IPA 由 `.github/workflows/ios-build.yml` 在 macOS runner 上构建。工作流使用 `flutter build ios --release --no-codesign`，不会加入证书或 provisioning profile。
-
-## API
-
-统一前缀为 `/api/v1`，主要路由包括：`health`、`auth/login`、`categories`、`assets`、`providers`、`prompt-profiles`、`jobs`、`random`、`export`、`backup`、`comfyui-keys`。ComfyUI 密钥只能访问允许分类的素材、分类和随机接口，不能调用管理接口。
-
-```bash
-curl http://localhost:8765/api/v1/health
-curl -H "X-API-Key: <API_KEY>" http://localhost:8765/api/v1/categories
-curl -X POST http://localhost:8765/api/v1/random \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: <API_KEY>" \
-  -d '{"category_ids":[1],"count":1,"seed":123456}'
-```
-
-## 飞牛 OS / NAS
-
-使用 `docker-compose.fnos.yml`，把宿主机数据目录映射到 `/app/data`，并通过 `.env` 注入配置。升级前先从网页下载完整备份，再执行 `docker compose pull && docker compose up -d`。
-
-## 安全与隐私
-
-- `.env` 仅用于本地部署，不提交仓库。
-- Provider API Key 不返回明文，日志不记录完整密钥。
-- ComfyUI 密钥只在创建时返回一次，数据库保存哈希；编辑和列表只显示掩码。
-- 公开仓库只包含占位配置和文档示例，不包含真实服务商地址、真实 Token 或真实密码。
-- 如果曾经把真实密钥提交到 Git，请立即撤销并重新生成；仅删除文件不能使旧提交中的密钥失效。
-
-## 许可证
-
-见 [LICENSE](LICENSE)。
+[MIT License](LICENSE)，允许使用、修改和分发。本许可证适用于本项目原创代码；第三方库和用户导入的图片、提示词、模型各自保留其原始许可，不随仓库许可证变更。

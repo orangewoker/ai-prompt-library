@@ -129,6 +129,10 @@ class Job(Base):
     __tablename__ = "jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    # 将本次分析配置保存在任务上，只有分析成功后才更新素材的已完成配置。
+    provider_id: Mapped[int | None] = mapped_column(ForeignKey("providers.id"), nullable=True)
+    model_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    prompt_profile_id: Mapped[int | None] = mapped_column(ForeignKey("prompt_profiles.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
     error_message: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

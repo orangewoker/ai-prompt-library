@@ -6,3 +6,13 @@ frontend/dist
 __pycache__
 *.pyc
 *.log
+release
+.tmp
+.playwright-cli
+.pytest_cache
+.venv
+windows_client
+mobile
+browser_extension
+comfyui_plugin
+docs

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>AI Prompt Library 采集器 · 设置</title>
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="options-extra.css" />
+  </head>
+  <body class="options">
+    <div class="wrap">
+      <header class="head">
+        <div class="brand">
+          <span class="logo">◈</span>
+          <div>
+            <div class="page-title">采集器设置</div>
+            <div class="sub">连接到你的自建 AI Prompt Library</div>
+          </div>
+        </div>
+      </header>
+
+      <p class="page-desc">
+        扩展只与你填写的服务地址通信，不上传任何数据到第三方。账号密码仅用于换取服务端签发的 24 小时 token，
+        之后所有请求都走该 token；也可以在下面改用 ComfyUI 访问密钥（<code>X-API-Key</code>），密钥模式无法访问管理接口。
+      </p>
+
+      <section class="card">
+        <div class="card-title">服务与鉴权</div>
+        <div class="kv">
+          <label for="baseUrl">服务地址</label>
+          <input id="baseUrl" type="text" placeholder="http://127.0.0.1:8765" />
+          <div class="inline-note">只填根地址，不要带 <code>/api/v1</code>。自签证书可在浏览器先访问一次并信任。</div>
+
+          <label for="authMode">鉴权方式</label>
+          <select id="authMode">
+            <option value="token">账号密码（Bearer Token）</option>
+            <option value="apikey">ComfyUI 访问密钥（X-API-Key）</option>
+          </select>
+          <div class="inline-note">推荐长期使用访问密钥：可在允许的分类中采集、反推和读取结果，无需每天登录。修改凭据后点击「登录并保存」；下方保存按钮只保存采集参数。</div>
+
+          <label for="username">账号</label>
+          <input id="username" type="text" autocomplete="username" placeholder="admin" />
+
+          <label for="password">密码</label>
+          <input id="password" type="password" autocomplete="current-password" placeholder="输入后点击「登录」" />
+
+          <label for="apiKey">访问密钥</label>
+          <input id="apiKey" type="password" placeholder="仅在密钥模式下使用" />
+        </div>
+        <div class="actions" style="margin-top: 14px">
+          <button class="primary" id="loginBtn" style="width: 140px">登录并保存</button>
+          <button class="ghost" id="testBtn" style="width: 120px">测试连接</button>
+          <button class="ghost" id="logoutBtn" style="width: 100px">退出登录</button>
+        </div>
+        <div class="status" id="status" style="margin: 12px 0 0">尚未测试</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">默认采集参数</div>
+        <div class="kv">
+          <label for="category">默认分组</label>
+          <select id="category"></select>
+
+          <label for="provider">默认 AI 服务</label>
+          <select id="provider"></select>
+
+          <label for="model">默认模型</label>
+          <select id="model"></select>
+
+          <label for="profile">默认反推模板</label>
+          <select id="profile"></select>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">悬浮按钮行为</div>
+        <div class="kv">
+          <label for="showOnHover">悬停显示按钮</label>
+          <input id="showOnHover" type="checkbox" />
+          <div class="inline-note">关闭后只能通过右键菜单或快捷键 Alt+S 采集。</div>
+
+          <label for="autoCollect">点击即执行</label>
+          <input id="autoCollect" type="checkbox" />
+          <div class="inline-note">开启时点击悬浮按钮直接用默认参数采集；关闭时每次都弹出模板与分组选择面板。任何情况下按住 Shift 点击都会打开选择面板。</div>
+
+          <label for="hoverDelay">悬停延迟（毫秒）</label>
+          <input id="hoverDelay" type="number" min="0" max="1500" step="50" />
+
+          <label for="minImageSize">最小图片边长（像素）</label>
+          <input id="minImageSize" type="number" min="0" max="2000" step="10" />
+          <div class="inline-note">小于该尺寸的图标、头像不会触发悬浮按钮。</div>
+
+          <label for="silentMode">静默模式</label>
+          <input id="silentMode" type="checkbox" />
+          <div class="inline-note">开启后不再弹系统通知，完成后只更新扩展工具栏角标。</div>
+        </div>
+        <div class="actions" style="margin-top: 14px">
+          <button class="primary" id="saveBtn" style="width: 140px">保存设置</button>
+          <button class="ghost" id="historyBtn" style="width: 160px">从网页导入登录态</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">最近一次分析结果</div>
+        <div class="result-meta" id="resultMeta">—</div>
+        <textarea class="prompt" id="resultText" readonly></textarea>
+        <div class="actions" style="margin-top: 10px">
+          <button class="ghost" id="copyPrompt" style="width: 140px">复制提示词</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="toast" id="toast"></div>
+    <script src="options.js" type="module"></script>
+  </body>
+</html>

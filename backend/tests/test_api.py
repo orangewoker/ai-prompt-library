@@ -47,7 +47,8 @@ def test_upload_thumbnail_and_restore():
         assert item["image_url"].endswith(".jpg")
         assert item["width"] == 40 and item["height"] == 50
         client.patch(f"/api/v1/assets/{asset_id}", headers=headers, json={"prompt_text": "手工修改"})
-        assert client.post(f"/api/v1/assets/{asset_id}/restore", headers=headers).json()["prompt_text"] == ""
+        assert client.post(f"/api/v1/assets/{asset_id}/restore", headers=headers).status_code == 400
+        assert client.get(f"/api/v1/assets/{asset_id}", headers=headers).json()["prompt_text"] == "手工修改"
 
 
 def test_upload_resizes_saved_image_to_longest_edge_1024():

@@ -8,5 +8,17 @@ backend/**/*.pyc
 comfyui_plugin/**/__pycache__/
 *.log
 .pytest_cache/
+.tmp/
 release/
+.playwright-cli/
+.venv/
+**/__pycache__/
+**/*.pyc
+**/bin/
+**/obj/
+*.user
+*.pfx
+*.p12
+*.pem
+*.key
 AI Prompt Library 一次性构建任务书.md

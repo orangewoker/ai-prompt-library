@@ -4,6 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "AI Prompt Library"
+    app_version: str = "1.2.0"
     admin_username: str = "admin"
     admin_password: str = "admin123"
     api_key: str = "change-me-api-key"

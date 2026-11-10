@@ -1,0 +1,44 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  server-and-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install -r backend/requirements.txt
+      - run: python -m pytest backend/tests -q
+        env:
+          PYTHONPATH: backend
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - run: |
+          node browser_extension/tools/selfcheck.mjs
+          node browser_extension/tools/regression.mjs
+          node browser_extension/tools/connection-regression.mjs
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet build windows_client/PromptLibrary.csproj -c Release
+      - shell: pwsh
+        run: |
+          $p = Start-Process windows_client/bin/Release/net8.0-windows/AI-Lib.exe -ArgumentList '--self-test' -Wait -PassThru -WindowStyle Hidden
+          Get-Content windows_client/bin/Release/net8.0-windows/self-test.txt
+          if ($p.ExitCode -ne 0) { throw 'Windows self-test failed' }

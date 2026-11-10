@@ -5,7 +5,6 @@ services:
     container_name: visual-prompt-library
     ports:
       - "8765:8765"
-      - "8766:8765"
     volumes:
       - ./data:/app/data
     env_file:

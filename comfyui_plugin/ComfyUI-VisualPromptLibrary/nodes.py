@@ -51,7 +51,7 @@ class VisualPromptRandom:
         return {"required": {
             "服务器地址": ("STRING", {"default": "http://localhost:8765"}),
             "API Key": ("STRING", {"default": "change-me-comfyui-key", "multiline": False}),
-            "分类": ("STRING", {"default": "", "multiline": False, "placeholder": "留空为全部；填写分类 ID，多个用逗号分隔"}),
+            "分类": ("STRING", {"default": "", "multiline": False, "placeholder": "点击刷新分类后勾选，可多选"}),
             "抽取数量": ("INT", {"default": 1, "min": 1, "max": 100}),
             "随机种子": ("INT", {"default": 0, "min": 0, "max": 2147483647}),
         }, "optional": {"超时秒数": ("INT", {"default": 30, "min": 3, "max": 180})}}

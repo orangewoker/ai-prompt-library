@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, inspect, or_, text
 from sqlalchemy.orm import Session, joinedload
@@ -20,9 +20,10 @@ from .config import settings
 from .constants import DEFAULT_SYSTEM_PROMPT
 from .database import Base, SessionLocal, engine, get_db
 from .models import AppSetting, Asset, Category, ComfyApiKey, Job, Provider, ProviderModel, PromptProfile, User
-from .schemas import AssetPatch, CategoryIn, CategoryPatch, ComfyApiKeyIn, ComfyApiKeyPatch, LoginIn, ProfileIn, ProfilePatch, ProviderIn, ProviderPatch, RandomIn, SettingsPatch, UserIn, UserPatch
+from .schemas import AssetPatch, CategoryIn, CategoryPatch, ComfyApiKeyIn, ComfyApiKeyPatch, GenerateImageIn, LoginIn, ProfileIn, ProfilePatch, ProviderIn, ProviderPatch, RandomIn, ReanalyzeIn, SettingsPatch, UserIn, UserPatch
 from .security import ensure_admin, hash_api_key, hash_password, issue_token, mask_api_key, require_admin, require_auth, verify_password
 from .worker import queue_job
+from .image_generation import generate_image, ImageGenerationError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("visual-prompt-library")
@@ -35,6 +36,12 @@ async def lifespan(app: FastAPI):
     if "avatar_path" not in {column["name"] for column in inspect(engine).get_columns("users")}:
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE users ADD COLUMN avatar_path VARCHAR(500) DEFAULT ''"))
+    # 旧任务没有独立配置，worker 会回退到素材配置；新任务则记录本次使用的配置。
+    job_columns = {column["name"] for column in inspect(engine).get_columns("jobs")}
+    with engine.begin() as connection:
+        for name, sql_type in (("provider_id", "INTEGER"), ("model_name", "VARCHAR(300)"), ("prompt_profile_id", "INTEGER")):
+            if name not in job_columns:
+                connection.execute(text(f"ALTER TABLE jobs ADD COLUMN {name} {sql_type}"))
     db = SessionLocal()
     try:
         ensure_admin(db)
@@ -67,7 +74,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title=settings.app_name, version="1.0.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins.split(","), allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.mount("/media", StaticFiles(directory=str(settings.data_dir)), name="media")
 
@@ -87,9 +94,13 @@ def serialize_user(user: User):
     return {"id": user.id, "username": user.username, "role": user.role, "enabled": user.enabled, "avatar_url": f"/media/{user.avatar_path}" if user.avatar_path else "", "category_ids": [c.id for c in user.category_access], "category_names": [c.name for c in user.category_access], "created_at": user.created_at}
 
 
+def media_url(relative_path: str) -> str:
+    return f"/media/{relative_path.replace(chr(92), '/')}" if relative_path else ""
+
+
 def serialize_asset(a: Asset, detail=False):
     result = {"id": a.id, "category_id": a.category_id, "category_name": a.category.name if a.category else "", "original_filename": a.original_filename,
-              "image_url": f"/media/{a.image_path}", "thumbnail_url": f"/media/{a.thumbnail_path}", "ai_original_text": a.ai_original_text,
+              "image_url": media_url(a.image_path), "thumbnail_url": media_url(a.thumbnail_path), "ai_original_text": a.ai_original_text,
               "prompt_text": a.prompt_text, "provider_id": a.provider_id, "model_name": a.model_name, "prompt_profile_id": a.prompt_profile_id,
               "width": a.width, "height": a.height, "status": a.status, "error_message": a.error_message, "created_at": a.created_at, "updated_at": a.updated_at}
     return result
@@ -155,7 +166,7 @@ def serialize_comfy_api_key(api_key: ComfyApiKey):
 
 def provider_endpoint(base_url: str, resource: str) -> str:
     endpoint = base_url.strip().rstrip("/")
-    for suffix in ("/chat/completions", "/models"):
+    for suffix in ("/chat/completions", "/images/generations", "/models"):
         if endpoint.endswith(suffix):
             endpoint = endpoint[:-len(suffix)]
             break
@@ -193,16 +204,18 @@ def compress_existing_assets(db: Session):
         return
     failed = 0
     for asset in db.query(Asset).all():
-        old_path = settings.data_dir / asset.image_path
+        if not asset.image_path or not asset.thumbnail_path:
+            continue
+        old_path = settings.data_dir / asset.image_path.replace("\\", "/")
         if not old_path.exists():
             continue
         new_path = old_path.with_suffix(".jpg")
-        thumb_path = settings.data_dir / asset.thumbnail_path
+        thumb_path = settings.data_dir / asset.thumbnail_path.replace("\\", "/")
         try:
             width, height = save_normalized_image(old_path.read_bytes(), new_path, thumb_path)
             if new_path != old_path:
                 old_path.unlink(missing_ok=True)
-            asset.image_path = str(new_path.relative_to(settings.data_dir))
+            asset.image_path = new_path.relative_to(settings.data_dir).as_posix()
             asset.width = width
             asset.height = height
         except Exception:
@@ -220,7 +233,7 @@ def compress_existing_assets(db: Session):
 
 @app.get("/api/v1/health")
 def health(db: Session = Depends(get_db)):
-    return {"status": "ok", "service": settings.app_name, "database": "sqlite"}
+    return {"status": "ok", "service": settings.app_name, "database": "sqlite", "version": settings.app_version}
 
 
 @app.post("/api/v1/auth/login")
@@ -548,15 +561,52 @@ def get_asset(asset_id: int, db: Session = Depends(get_db), current_user: User =
     return serialize_asset(a, True)
 
 
+@app.post("/api/v1/assets/{asset_id}/generate-image")
+def generate_asset_image(asset_id: int, payload: GenerateImageIn, db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
+    asset = db.get(Asset, asset_id)
+    if not asset: raise HTTPException(404, "素材不存在")
+    allowed = allowed_category_ids(current_user)
+    if allowed is not None and asset.category_id not in allowed: raise HTTPException(403, "你没有访问该分类的权限")
+    prompt = asset.prompt_text or ""
+    if not prompt.strip(): raise HTTPException(400, "当前素材没有提示词，无法生成图片")
+    if payload.prompt_text is not None and payload.prompt_text != prompt:
+        raise HTTPException(409, "素材提示词已变化，请刷新素材后重试")
+    provider = db.get(Provider, payload.provider_id)
+    if not provider: raise HTTPException(404, "AI 服务不存在")
+    if not provider.enabled: raise HTTPException(400, "所选 AI 服务已停用")
+    model = payload.model_name.strip()
+    models = [item.model_name for item in provider.models]
+    if not model or (models and model not in models) or (not models and model != provider.model):
+        raise HTTPException(400, "所选模型不属于该 AI 服务")
+    endpoint = provider_endpoint(provider.base_url, "images/generations")
+    api_key = provider.api_key or ""
+    # 生图可能耗时较长，释放读取事务，避免在等待上游时占用 SQLite 事务。
+    db.rollback()
+    try:
+        data, mime = generate_image(endpoint, api_key, model, prompt)
+    except ImageGenerationError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
 @app.post("/api/v1/assets/upload")
-async def upload_assets(files: list[UploadFile] = File(...), category_id: int = Form(...), provider_id: int | None = Form(None), model_name: str | None = Form(None), prompt_profile_id: int | None = Form(None), force: bool = Form(False), db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
+async def upload_assets(category_id: int = Form(...), files: list[UploadFile] | None = File(None), provider_id: int | None = Form(None), model_name: str | None = Form(None), prompt_profile_id: int | None = Form(None), force: bool = Form(False), mode: str = Form("analyze"), prompt_text: str = Form(""), db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
     category = db.get(Category, category_id)
     if not category: raise HTTPException(404, "分类不存在")
     allowed = allowed_category_ids(current_user)
     if allowed is not None and category_id not in allowed: raise HTTPException(403, "你没有向该分类上传素材的权限")
-    provider = db.get(Provider, provider_id) if provider_id else None
+    files = [upload for upload in (files or []) if upload.filename]
+    if mode not in {"analyze", "manual", "image_only"}:
+        raise HTTPException(400, "不支持的上传模式")
+    if mode == "manual":
+        if not prompt_text.strip(): raise HTTPException(400, "请输入提示词")
+        if len(files) > 1: raise HTTPException(400, "多张图片不能填写提示词，请分别上传")
+    else:
+        if prompt_text.strip(): raise HTTPException(400, "只有手动提示词模式可以填写提示词")
+        if not files: raise HTTPException(400, "请先选择图片")
+    provider = db.get(Provider, provider_id) if mode == "analyze" and provider_id else None
     selected_model = (model_name or "").strip()
-    if provider_id and not provider:
+    if mode == "analyze" and provider_id and not provider:
         raise HTTPException(404, "AI 服务不存在")
     if provider and not provider.enabled:
         raise HTTPException(400, "所选 AI 服务已停用")
@@ -567,26 +617,81 @@ async def upload_assets(files: list[UploadFile] = File(...), category_id: int = 
             raise HTTPException(400, "所选 AI 服务还没有模型，请先拉取或手动添加模型")
         if available_models and selected_model not in available_models:
             raise HTTPException(400, "所选模型不属于该 AI 服务")
-    elif selected_model:
+    elif mode == "analyze" and selected_model:
         raise HTTPException(400, "选择模型前请先选择 AI 服务")
-    results, duplicates = [], []
-    for upload in files:
-        if not upload.filename or Path(upload.filename).suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}: continue
+    results, duplicates, errors = [], [], []
+    if mode == "manual" and not files:
+        asset = Asset(category_id=category_id, original_filename="", image_path="", thumbnail_path="", image_hash="", prompt_text=prompt_text, status="saved")
+        db.add(asset); db.commit(); db.refresh(asset)
+        return {"items": [serialize_asset(asset)], "duplicates": [], "errors": []}
+    for index, upload in enumerate(files):
+        if Path(upload.filename).suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
+            if mode == "manual": raise HTTPException(400, "仅支持 JPG、PNG 和 WEBP 图片")
+            errors.append({"filename": upload.filename, "index": index, "message": "仅支持 JPG、PNG 和 WEBP 图片"})
+            continue
         data = await upload.read(); digest = hashlib.sha256(data).hexdigest()
         existing = db.query(Asset).filter(Asset.image_hash == digest).first()
         if existing and not force:
-            duplicates.append({"filename": upload.filename, "asset_id": existing.id}); continue
+            visible_id = existing.id if allowed is None or existing.category_id in allowed else None
+            duplicates.append({"filename": upload.filename, "asset_id": visible_id, "index": index}); continue
         stamp = f"{digest[:16]}_{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
         image_path = settings.image_dir / f"{stamp}.jpg"
         thumb_path = settings.thumbnail_dir / f"{stamp}.webp"
         try:
             width, height = save_normalized_image(data, image_path, thumb_path)
         except Exception:
-            image_path.unlink(missing_ok=True); thumb_path.unlink(missing_ok=True); continue
-        asset = Asset(category_id=category_id, original_filename=upload.filename, image_path=str(image_path.relative_to(settings.data_dir)), thumbnail_path=str(thumb_path.relative_to(settings.data_dir)), image_hash=digest, provider_id=provider_id, prompt_profile_id=prompt_profile_id, model_name=selected_model, width=width, height=height, status="pending")
-        db.add(asset); db.flush(); job = Job(asset_id=asset.id, status="pending"); db.add(job); db.commit(); db.refresh(job); queue_job(job.id)
+            image_path.unlink(missing_ok=True); thumb_path.unlink(missing_ok=True)
+            if mode == "manual": raise HTTPException(400, "图片无法读取，请选择有效图片")
+            errors.append({"filename": upload.filename, "index": index, "message": "图片无法读取"})
+            continue
+        asset = Asset(category_id=category_id, original_filename=upload.filename, image_path=image_path.relative_to(settings.data_dir).as_posix(), thumbnail_path=thumb_path.relative_to(settings.data_dir).as_posix(), image_hash=digest, provider_id=provider_id if mode == "analyze" else None, prompt_profile_id=prompt_profile_id if mode == "analyze" else None, model_name=selected_model if mode == "analyze" else "", width=width, height=height, prompt_text=prompt_text if mode == "manual" else "", status="pending" if mode == "analyze" else "saved" if mode == "manual" else "unprocessed")
+        db.add(asset); db.flush()
+        job = None
+        if mode == "analyze":
+            job = Job(asset_id=asset.id, status="pending", provider_id=provider_id, model_name=selected_model or None, prompt_profile_id=prompt_profile_id)
+            db.add(job)
+        db.commit()
+        if job:
+            db.refresh(job); queue_job(job.id)
         results.append(serialize_asset(asset))
-    return {"items": results, "duplicates": duplicates}
+    return {"items": results, "duplicates": duplicates, "errors": errors}
+
+
+@app.post("/api/v1/assets/{asset_id}/image")
+async def add_asset_image(asset_id: int, file: UploadFile = File(...), force: bool = Form(False), expected_prompt_text: str | None = Form(None), db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
+    asset = db.get(Asset, asset_id)
+    if not asset: raise HTTPException(404, "素材不存在")
+    allowed = allowed_category_ids(current_user)
+    if allowed is not None and asset.category_id not in allowed: raise HTTPException(403, "你没有编辑该素材的权限")
+    if asset.image_path: raise HTTPException(409, "该素材已有图片")
+    if expected_prompt_text is not None and asset.prompt_text != expected_prompt_text:
+        raise HTTPException(409, "素材提示词已变化，请重新生成或另存为新素材")
+    if not file.filename or Path(file.filename).suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
+        raise HTTPException(400, "仅支持 JPG、PNG 和 WEBP 图片")
+    data = await file.read(); digest = hashlib.sha256(data).hexdigest()
+    existing = db.query(Asset).filter(Asset.image_hash == digest).first()
+    if existing and not force:
+        visible_id = existing.id if allowed is None or existing.category_id in allowed else None
+        detail = f"图片已存在（素材 #{visible_id}）" if visible_id else "图片已存在"
+        raise HTTPException(409, f"{detail}，可选择继续保存")
+    stamp = f"{digest[:16]}_{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+    image_path = settings.image_dir / f"{stamp}.jpg"
+    thumb_path = settings.thumbnail_dir / f"{stamp}.webp"
+    try:
+        width, height = save_normalized_image(data, image_path, thumb_path)
+    except Exception:
+        image_path.unlink(missing_ok=True); thumb_path.unlink(missing_ok=True)
+        raise HTTPException(400, "图片无法读取，请选择有效图片")
+    asset.original_filename = file.filename
+    asset.image_path = image_path.relative_to(settings.data_dir).as_posix()
+    asset.thumbnail_path = thumb_path.relative_to(settings.data_dir).as_posix()
+    asset.image_hash = digest; asset.width = width; asset.height = height
+    try:
+        db.commit(); db.refresh(asset)
+    except Exception:
+        db.rollback(); image_path.unlink(missing_ok=True); thumb_path.unlink(missing_ok=True)
+        raise
+    return serialize_asset(asset)
 
 
 @app.patch("/api/v1/assets/{asset_id}")
@@ -607,23 +712,43 @@ def restore_asset(asset_id: int, db: Session = Depends(get_db), current_user: Us
     if not a: raise HTTPException(404, "素材不存在")
     allowed = allowed_category_ids(current_user)
     if allowed is not None and a.category_id not in allowed: raise HTTPException(403, "你没有访问该素材的权限")
+    if not a.ai_original_text: raise HTTPException(400, "该素材没有可恢复的 AI 原始分析")
     a.prompt_text = a.ai_original_text; db.commit(); return serialize_asset(a)
 
 
 @app.post("/api/v1/assets/{asset_id}/reanalyze")
-def reanalyze(asset_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
+def reanalyze(asset_id: int, payload: ReanalyzeIn | None = None, db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
     a = db.get(Asset, asset_id)
     if not a: raise HTTPException(404, "素材不存在")
     allowed = allowed_category_ids(current_user)
     if allowed is not None and a.category_id not in allowed: raise HTTPException(403, "你没有重新分析该素材的权限")
+    if not a.image_path: raise HTTPException(400, "请先为素材添加图片")
     # 重试失败任务时复用该素材最近的一条任务，避免失败记录一直占据仪表盘；
     # 正在执行的任务不重复入队。
     job = db.query(Job).filter(Job.asset_id == a.id).order_by(Job.created_at.desc(), Job.id.desc()).first()
     if job and job.status in {"pending", "processing"}:
+        if payload is not None: raise HTTPException(409, "该素材正在分析，请等待当前任务完成")
         return {"ok": True, "job_id": job.id, "already_queued": True}
+    # 老客户端不传配置时，优先重试该任务上次使用的配置，而不是上次成功的配置。
+    fallback_provider = job.provider_id if payload is None and job and job.provider_id is not None else a.provider_id
+    fallback_profile = job.prompt_profile_id if payload is None and job and job.prompt_profile_id is not None else a.prompt_profile_id
+    fallback_model = job.model_name if payload is None and job and job.model_name else a.model_name
+    provider_id = payload.provider_id if payload and payload.provider_id is not None else fallback_provider
+    profile_id = payload.prompt_profile_id if payload and payload.prompt_profile_id is not None else fallback_profile
+    model_name = (payload.model_name if payload and payload.model_name is not None else fallback_model or "").strip()
+    provider = db.get(Provider, provider_id) if provider_id else None
+    if not provider: raise HTTPException(400, "请选择有效的 AI 服务")
+    if not provider.enabled: raise HTTPException(400, "所选 AI 服务已停用")
+    models = [item.model_name for item in provider.models]
+    model_name = model_name or provider.model or (models[0] if models else "")
+    if not model_name: raise HTTPException(400, "请选择本次分析使用的模型")
+    if models and model_name not in models: raise HTTPException(400, "所选模型不属于该 AI 服务")
+    profile = db.get(PromptProfile, profile_id) if profile_id else None
+    if not profile or not profile.enabled: raise HTTPException(400, "请选择有效的视觉分析模板")
     if not job:
         job = Job(asset_id=a.id)
         db.add(job)
+    job.provider_id = provider.id; job.model_name = model_name; job.prompt_profile_id = profile.id
     job.status = "pending"; job.error_message = ""; job.started_at = None; job.finished_at = None; job.created_at = datetime.now()
     a.status = "pending"; a.error_message = ""
     db.commit(); db.refresh(job); queue_job(job.id); return {"ok": True, "job_id": job.id}
@@ -635,7 +760,8 @@ def delete_asset(asset_id: int, db: Session = Depends(get_db), current_user: Use
     if not a: raise HTTPException(404, "素材不存在")
     allowed = allowed_category_ids(current_user)
     if allowed is not None and a.category_id not in allowed: raise HTTPException(403, "你没有删除该素材的权限")
-    for relative in (a.image_path, a.thumbnail_path): (settings.data_dir / relative).unlink(missing_ok=True)
+    for relative in (a.image_path, a.thumbnail_path):
+        if relative: (settings.data_dir / relative.replace("\\", "/")).unlink(missing_ok=True)
     db.query(Job).filter(Job.asset_id == a.id).delete(); db.delete(a); db.commit(); return {"ok": True}
 
 
@@ -651,7 +777,7 @@ def list_jobs(status: str | None = None, db: Session = Depends(get_db), current_
         if not asset: continue
         if allowed is not None and asset.category_id not in allowed: continue
         category = db.get(Category, asset.category_id)
-        rows.append({"id": job.id, "asset_id": job.asset_id, "original_filename": asset.original_filename, "thumbnail_url": f"/media/{asset.thumbnail_path}", "category_id": asset.category_id, "category_name": category.name if category else "", "asset_status": asset.status, "status": job.status, "error_message": job.error_message, "created_at": job.created_at, "started_at": job.started_at, "finished_at": job.finished_at})
+        rows.append({"id": job.id, "asset_id": job.asset_id, "original_filename": asset.original_filename, "thumbnail_url": media_url(asset.thumbnail_path), "category_id": asset.category_id, "category_name": category.name if category else "", "asset_status": asset.status, "status": job.status, "error_message": job.error_message, "created_at": job.created_at, "started_at": job.started_at, "finished_at": job.finished_at})
     return rows
 
 
@@ -663,7 +789,7 @@ def random_prompts(payload: RandomIn, db: Session = Depends(get_db), current_use
     if not rows: return {"items": []}
     rng = random.Random(payload.seed) if payload.seed else random.SystemRandom()
     chosen = rng.sample(rows, min(payload.count, len(rows)))
-    return {"items": [{"asset_id": a.id, "category_id": a.category_id, "category_name": a.category.name if a.category else "", "prompt": a.prompt_text, "thumbnail_url": f"/media/{a.thumbnail_path}"} for a in chosen]}
+    return {"items": [{"asset_id": a.id, "category_id": a.category_id, "category_name": a.category.name if a.category else "", "prompt": a.prompt_text, "thumbnail_url": media_url(a.thumbnail_path)} for a in chosen]}
 
 
 @app.get("/api/v1/export")
@@ -684,6 +810,10 @@ def backup(db: Session = Depends(get_db), _: User = Depends(require_admin)):
         for folder in (settings.image_dir, settings.thumbnail_dir, settings.avatar_dir):
             for item in folder.glob("*"): archive.write(item, str(item.relative_to(settings.data_dir)))
     return FileResponse(path, media_type="application/zip", filename=path.name)
+
+
+from .archives import router as archive_router
+app.include_router(archive_router)
 
 
 @app.get("/{full_path:path}")

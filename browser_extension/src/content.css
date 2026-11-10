@@ -1,0 +1,20 @@
+/* 宿主节点本身不参与布局；所有样式都在 content.js 的 Shadow DOM 内，
+   backgroundImage 需要一点页面级配合。 */
+#vpl-collector-root {
+  all: initial;
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  z-index: 2147483647 !important;
+}
+
+#vpl-collector-root * {
+  pointer-events: auto;
+}

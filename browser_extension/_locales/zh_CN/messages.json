@@ -1,0 +1,4 @@
+{
+  "extName": { "message": "AI Prompt Library 采集器" },
+  "extDesc": { "message": "在任意网页图片上悬浮采集，直接送入自建 AI Prompt Library 做视觉反推分析。" }
+}

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>AI Prompt Library 采集器</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="popup">
+    <header class="head">
+      <div class="brand">
+        <span class="logo">◈</span>
+        <div>
+          <strong>提示词库采集器</strong>
+          <div class="sub" id="serverLabel">未配置</div>
+        </div>
+      </div>
+      <button class="icon-btn" id="openOptions" title="设置">⚙</button>
+    </header>
+
+    <div class="status" id="status">正在连接…</div>
+    <button class="ghost" id="retryConnection">重新连接</button>
+
+    <section class="card"><div class="card-title">最近一次右键采集</div><div id="captureStatus" class="hint">暂无记录</div></section>
+
+    <section class="card" id="loggedCard" hidden>
+      <label class="row"><span>分组</span><select id="category"></select></label>
+      <label class="row"><span>AI 服务</span><select id="provider"></select></label>
+      <label class="row"><span>模型</span><select id="model"></select></label>
+      <label class="row"><span>反推模板</span><select id="profile"></select></label>
+      <div class="switch-row">
+        <label class="switch"><input type="checkbox" id="autoCollect" /><span>点击悬浮按钮直接执行</span></label>
+        <label class="switch"><input type="checkbox" id="showOnHover" /><span>悬停显示悬浮按钮</span></label>
+      </div>
+      <button class="primary" id="saveBtn">保存为默认</button>
+    </section>
+
+    <!-- 未登录时只给提示，登录入口统一放在设置页 -->
+    <section class="card" id="needLoginCard" hidden>
+      <div class="card-title">尚未登录</div>
+      <div class="hint" id="needLoginHint">请先到设置页登录你的素材库。</div>
+      <button class="primary" id="goOptions">打开设置</button>
+    </section>
+
+    <section class="card">
+      <div class="card-title">从剪贴板导入</div>
+      <div class="page-info" id="clipInfo">读取剪贴板中的图片或图片链接</div>
+      <div class="btn-row">
+        <button class="ghost" id="pasteImage">粘贴图片</button>
+        <button class="ghost" id="pasteUrl">粘贴链接</button>
+      </div>
+      <button class="primary" id="pasteAuto">自动识别并采集</button>
+    </section>
+
+    <section class="card">
+      <div class="card-title">当前页面</div>
+      <div class="page-info" id="pageInfo">—</div>
+      <div class="btn-row">
+        <button class="ghost" id="collectPage">采集本页图片</button>
+        <button class="ghost" id="openLibrary">打开库</button>
+      </div>
+    </section>
+
+    <section class="card" id="resultCard" hidden>
+      <div class="card-title">最近一次分析</div>
+      <div class="result-meta" id="resultMeta"></div>
+      <textarea class="result-text" id="resultText" readonly></textarea>
+      <div class="btn-row">
+        <button class="ghost" id="copyPrompt">复制提示词</button>
+        <button class="ghost" id="openAsset">在库中查看</button>
+      </div>
+    </section>
+
+    <div class="toast" id="toast"></div>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>

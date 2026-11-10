@@ -5,7 +5,7 @@ services:
     ports:
       - "8765:8765"
     volumes:
-      - /vol1/1000/visual-prompt-library/data:/app/data
+      - /vol1/1000/docker/visual-prompt-library/data:/app/data
     env_file:
       - .env
     restart: unless-stopped

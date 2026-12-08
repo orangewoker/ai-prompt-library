@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, joinedload
 from .config import settings
 from .constants import DEFAULT_SYSTEM_PROMPT
 from .database import Base, SessionLocal, engine, get_db
-from .models import AppSetting, Asset, Category, ComfyApiKey, Job, Provider, ProviderModel, PromptProfile, User
+from .models import user_category_access, comfy_api_key_category_access, AppSetting, Asset, Category, ComfyApiKey, Job, Provider, ProviderModel, PromptProfile, User
 from .schemas import AssetBatchIn, AssetPatch, CategoryIn, CategoryPatch, ComfyApiKeyIn, ComfyApiKeyPatch, GenerateImageIn, LoginIn, ProfileIn, ProfilePatch, ProviderIn, ProviderPatch, RandomIn, ReanalyzeIn, SettingsPatch, UserIn, UserPatch
 from .security import ensure_admin, hash_api_key, hash_password, issue_token, mask_api_key, require_admin, require_auth, verify_password
 from .worker import queue_job
@@ -432,11 +432,32 @@ def patch_category(category_id: int, payload: CategoryPatch, db: Session = Depen
 
 
 @app.delete("/api/v1/categories/{category_id}")
-def delete_category(category_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+def delete_category(category_id: int, target_category_id: int | None = Query(None), db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    if db.bind.dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
     c = db.get(Category, category_id)
     if not c: raise HTTPException(404, "分类不存在")
-    if db.query(Asset).filter(Asset.category_id == category_id).count(): raise HTTPException(409, "该分类中存在素材，请移动素材后再删除")
-    db.delete(c); db.commit(); return {"ok": True}
+    if target_category_id == category_id:
+        raise HTTPException(400, "目标分类不能是当前分类")
+    if target_category_id is not None and not db.get(Category, target_category_id):
+        raise HTTPException(404, "目标分类不存在")
+    count = db.query(Asset).filter(Asset.category_id == category_id).count()
+    if count and target_category_id is None:
+        raise HTTPException(409, "该分类中存在素材，请选择接收素材的目标分类")
+    if count:
+        db.query(Asset).filter(Asset.category_id == category_id).update({Asset.category_id: target_category_id}, synchronize_session=False)
+    # Removing the last scoped category must not turn a restricted API key into an unrestricted key.
+    disabled_keys = 0
+    for key in db.query(ComfyApiKey).filter(ComfyApiKey.category_access.any(Category.id == category_id)).all():
+        if len(key.category_access) == 1 and key.enabled:
+            key.enabled = False
+            disabled_keys += 1
+    db.execute(user_category_access.delete().where(user_category_access.c.category_id == category_id))
+    db.execute(comfy_api_key_category_access.delete().where(comfy_api_key_category_access.c.category_id == category_id))
+    db.query(Category).filter(Category.id == category_id).delete(synchronize_session=False)
+    db.commit()
+    return {"ok": True, "moved_count": count, "disabled_key_count": disabled_keys}
+
 
 
 @app.get("/api/v1/providers")

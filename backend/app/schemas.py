@@ -110,3 +110,9 @@ class ComfyApiKeyPatch(BaseModel):
     key: str | None = Field(default=None, max_length=500)
     enabled: bool | None = None
     category_ids: list[int] | None = None
+
+
+class AssetBatchIn(BaseModel):
+    asset_ids: list[int] = Field(min_length=1, max_length=500)
+    action: Literal["move", "delete"]
+    category_id: int | None = None

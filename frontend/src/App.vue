@@ -14,6 +14,38 @@ const currentUser = ref<any>(JSON.parse(localStorage.getItem('vpl_user') || '{"u
 const jobProgress = reactive({ total: 0, completed: 0, active: 0, failed: 0, percentage: 0, current: null as any })
 const savedCategoryId = Number(localStorage.getItem('vpl_asset_category_id') || 0)
 const filters = reactive({ category_id: Number.isInteger(savedCategoryId) && savedCategoryId > 0 ? savedCategoryId : undefined, search: '', status: '' }); const drawer = ref(false); const selected = ref<any>(null); const uploadRef = ref<HTMLInputElement>(); const folderRef = ref<HTMLInputElement>(); const contentRef = ref<HTMLElement>(); const assetsLoading = ref(false); const assetsPage = ref(1); const assetsHasMore = ref(true); const assetsPageSize = 60
+const batchMode = ref(false); const batchIds = ref<number[]>([]); const batchTarget = ref<number>(); const batchBusy = ref(false)
+const allLoadedSelected = computed(() => assets.value.length > 0 && assets.value.every(a => batchIds.value.includes(a.id)))
+function toggleBatchAsset(id:number){
+  if(batchBusy.value)return
+  if(batchIds.value.includes(id))batchIds.value=batchIds.value.filter(value=>value!==id)
+  else if(batchIds.value.length>=500)ElMessage.warning('每次最多选择 500 条素材')
+  else batchIds.value.push(id)
+}
+function toggleLoadedAssets(){
+  if(batchBusy.value)return
+  if(allLoadedSelected.value)batchIds.value=[]
+  else { batchIds.value=assets.value.slice(0,500).map(a=>a.id); if(assets.value.length>500)ElMessage.warning('已选择前 500 条已加载素材') }
+}
+function toggleBatchMode(){ if(batchBusy.value)return; batchMode.value=!batchMode.value; batchIds.value=[] }
+watch(page, () => { batchMode.value=false; batchIds.value=[] })
+watch(() => [filters.category_id, filters.search, filters.status], () => { batchIds.value=[] })
+async function runBatch(action:'move'|'delete'){
+  if(batchBusy.value||assetsLoading.value||!batchIds.value.length)return
+  if(action==='move'&&!batchTarget.value)return ElMessage.warning('请选择目标分类')
+  const ids=[...batchIds.value]; const target=batchTarget.value
+  batchBusy.value=true
+  try {
+    const targetName=categories.value.find(c=>c.id===target)?.name || ''
+    await ElMessageBox.confirm(action==='delete'?`确定永久删除选中的 ${ids.length} 条素材吗？图片和提示词不可恢复。`:`将选中的 ${ids.length} 条素材移动到“${targetName}”？`,action==='delete'?'批量删除':'批量移动',{type:'warning',confirmButtonText:action==='delete'?'确认删除':'确认移动',cancelButtonText:'取消'})
+    const {data}=await api.post('/api/v1/assets/batch',{asset_ids:ids,action,...(action==='move'?{category_id:target}:{})})
+    batchIds.value=[]
+    ElMessage.success(`已${action==='delete'?'删除':'移动'} ${data.count} 条素材`)
+    if(data.cleanup_failed)ElMessage.warning(`有 ${data.cleanup_failed} 个文件未能清理，请管理员查看服务日志`)
+    await Promise.all([loadAssets(),loadCategories(),loadJobs()])
+  } catch(e:any){ if(e!=='cancel'&&e!=='close')ElMessage.error(e.response?.data?.detail||'批量操作失败，请刷新后确认素材状态') }
+  finally { batchBusy.value=false }
+}
 const uploadForm = reactive({ category_id: undefined as number|undefined, provider_id: undefined as number|undefined, model_name: '', prompt_profile_id: undefined as number|undefined, mode: 'analyze', prompt_text: '' }); const uploadFiles = ref<File[]>([]); const randomForm = reactive({ category_ids: [] as number[], count: 1, seed: 0 }); const randomItems = ref<any[]>([])
 const dialogs = reactive({ category: false, provider: false, profile: false, user: false, comfyKey: false, manualPrompt: false, reanalyze: false, generateImage: false }); const categoryForm = reactive({ id: 0, name: '', description: '', sort_order: 0, enabled: true }); const providerForm = reactive({ id: 0, name: '', base_url: 'http://host.docker.internal:1234/v1', api_key: '', models: [] as string[], template_role: 'user', enabled: true }); const profileForm = reactive({ id: 0, name: '', system_prompt: '', temperature: .2, max_tokens: 1200, enabled: true }); const userForm = reactive({ id: 0, username: '', password: '', role: 'user', enabled: true, avatar_url: '', category_ids: [] as number[] }); const settingsForm = reactive({ comfyui_api_key: '', masked: '' }); const comfyKeys = ref<any[]>([]); const comfyKeyForm = reactive({ id: 0, name: '', key: '', enabled: true, category_ids: [] as number[] })
 const manualPromptForm = reactive({ category_id: undefined as number|undefined, prompt_text: '' }); const manualPromptImage = ref<File|null>(null); const manualPromptImageRef = ref<HTMLInputElement>(); const detailImageRef = ref<HTMLInputElement>(); const selectedOriginal = ref<any>(null); const reanalyzeTarget = ref<any>(null); const reanalyzeForm = reactive({ provider_id: undefined as number|undefined, model_name: '', prompt_profile_id: undefined as number|undefined }); const submitting = ref(false)
@@ -57,7 +89,7 @@ async function loadProviders(){ providers.value=(await api.get('/api/v1/provider
 async function loadProfiles(){ profiles.value=(await api.get('/api/v1/prompt-profiles')).data }
 async function loadAssets(reset=true){
   if(assetsLoading.value)return
-  if(reset){ assetsPage.value=1; assetsHasMore.value=true }
+  if(reset){ batchIds.value=[]; assetsPage.value=1; assetsHasMore.value=true }
   if(!assetsHasMore.value)return
   assetsLoading.value=true
   try {
@@ -97,7 +129,7 @@ function changeAssetCategory(value?:number|string){
   loadAssets()
 }
 function handleContentScroll(e:Event){
-  if(page.value!=='assets'||assetsLoading.value||!assetsHasMore.value)return
+  if(page.value!=='assets'||batchBusy.value||assetsLoading.value||!assetsHasMore.value)return
   const element=e.currentTarget as HTMLElement
   if(element.scrollHeight-element.scrollTop-element.clientHeight<500)loadAssets(false)
 }
@@ -290,8 +322,9 @@ onMounted(()=>{document.addEventListener('paste',pasteImage); window.addEventLis
           <div class="page-toolbar">
             <div><h3>素材库</h3><p>管理图片、提示词和 AI 反推结果</p></div>
             <div class="toolbar-actions">
-              <el-input v-model="filters.search" clearable placeholder="搜索文件名或提示词" @keyup.enter="loadAssets"><template #prefix><Search/></template></el-input>
-              <el-select v-model="filters.category_id" clearable placeholder="全部分类" @change="changeAssetCategory"><el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id"/></el-select>
+              <el-button :disabled="batchBusy" @click="toggleBatchMode">{{batchMode?'退出批量':'批量选择'}}</el-button>
+              <el-input :disabled="batchBusy" v-model="filters.search" clearable placeholder="搜索文件名或提示词" @keyup.enter="loadAssets"><template #prefix><Search/></template></el-input>
+              <el-select :disabled="batchBusy" v-model="filters.category_id" clearable placeholder="全部分类" @change="changeAssetCategory"><el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id"/></el-select>
               <el-button type="primary" @click="uploadRef?.click()"><Upload/> 上传素材</el-button>
               <el-button @click="openManualPrompt"><Plus/> 上传提示词</el-button>
               <el-button @click="archiveTransfer?.openImport()"><Upload/> 导入 ZIP</el-button>
@@ -320,8 +353,17 @@ onMounted(()=>{document.addEventListener('paste',pasteImage); window.addEventLis
             <el-button type="primary" :loading="submitting" @click="upload()">{{uploadForm.mode==='analyze'?'开始上传并分析':uploadForm.mode==='manual'?'保存素材':'保存图片'}}</el-button>
             <el-button @click="uploadFiles=[]">清空</el-button>
           </div>
+          <div v-if="batchMode" class="batch-toolbar">
+            <el-checkbox :model-value="allLoadedSelected" :indeterminate="batchIds.length>0&&!allLoadedSelected" :disabled="batchBusy||assetsLoading" @change="toggleLoadedAssets">全选已加载</el-checkbox>
+            <b>已选 {{batchIds.length}} 条</b><small>仅操作勾选素材，每次最多 500 条</small>
+            <el-button :disabled="batchBusy||!batchIds.length" @click="batchIds=[]">清空选择</el-button>
+            <el-select v-model="batchTarget" :disabled="batchBusy" placeholder="移动到分类" aria-label="批量移动目标分类"><el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id"/></el-select>
+            <el-button :disabled="batchBusy||assetsLoading||!batchIds.length||!batchTarget" @click="runBatch('move')">移动所选</el-button>
+            <el-button type="danger" :disabled="batchBusy||assetsLoading||!batchIds.length" @click="runBatch('delete')">删除所选</el-button>
+          </div>
           <div class="asset-grid">
-            <div v-for="a in assets" :key="a.id" class="asset-card" @click="openAsset(a)">
+            <div v-for="a in assets" :key="a.id" class="asset-card" :class="{'batch-selected':batchMode&&batchIds.includes(a.id)}" @click="batchMode?toggleBatchAsset(a.id):openAsset(a)">
+              <div v-if="batchMode" class="asset-selection" @click.stop><el-checkbox :model-value="batchIds.includes(a.id)" :disabled="batchBusy" :aria-label="`选择素材 #${a.id}`" @change="toggleBatchAsset(a.id)">选择</el-checkbox></div>
               <div class="thumb-wrap"><img v-if="a.thumbnail_url" :src="imageUrl(a.thumbnail_url)"/><div v-else class="asset-placeholder"><Picture/><span>纯提示词</span></div><span :class="['status',a.status]">{{statusLabel(a.status)}}</span></div>
               <div class="asset-meta"><b>#{{a.id}}</b><span>{{a.category_name}}</span><small>{{assetLabel(a)}}</small></div>
             </div>

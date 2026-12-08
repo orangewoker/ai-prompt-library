@@ -20,7 +20,7 @@ from .config import settings
 from .constants import DEFAULT_SYSTEM_PROMPT
 from .database import Base, SessionLocal, engine, get_db
 from .models import AppSetting, Asset, Category, ComfyApiKey, Job, Provider, ProviderModel, PromptProfile, User
-from .schemas import AssetPatch, CategoryIn, CategoryPatch, ComfyApiKeyIn, ComfyApiKeyPatch, GenerateImageIn, LoginIn, ProfileIn, ProfilePatch, ProviderIn, ProviderPatch, RandomIn, ReanalyzeIn, SettingsPatch, UserIn, UserPatch
+from .schemas import AssetBatchIn, AssetPatch, CategoryIn, CategoryPatch, ComfyApiKeyIn, ComfyApiKeyPatch, GenerateImageIn, LoginIn, ProfileIn, ProfilePatch, ProviderIn, ProviderPatch, RandomIn, ReanalyzeIn, SettingsPatch, UserIn, UserPatch
 from .security import ensure_admin, hash_api_key, hash_password, issue_token, mask_api_key, require_admin, require_auth, verify_password
 from .worker import queue_job
 from .image_generation import generate_image, ImageGenerationError
@@ -554,6 +554,53 @@ def list_assets(category_id: int | None = None, search: str = "", status: str | 
     if search: query = query.filter(or_(Asset.original_filename.ilike(f"%{search}%"), Asset.prompt_text.ilike(f"%{search}%")))
     total = query.count(); rows = query.offset((page - 1) * page_size).limit(page_size).all()
     return {"items": [serialize_asset(a) for a in rows], "total": total, "page": page, "page_size": page_size}
+
+
+@app.post("/api/v1/assets/batch")
+def batch_assets(payload: AssetBatchIn, db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
+    # Serialize validation and mutation with other SQLite writers.
+    if db.bind.dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
+    ids = list(dict.fromkeys(payload.asset_ids))
+    rows = db.query(Asset).filter(Asset.id.in_(ids)).all()
+    allowed = allowed_category_ids(current_user)
+    if allowed is not None and any(a.category_id not in allowed for a in rows):
+        raise HTTPException(403, "所选素材包含无权管理的分类，本次未做任何修改")
+    if len(rows) != len(ids):
+        raise HTTPException(404, "部分素材已不存在，请刷新后重新选择，本次未做任何修改")
+    if payload.action == "move":
+        if payload.category_id is None:
+            raise HTTPException(400, "请选择目标分类")
+        if allowed is not None and payload.category_id not in allowed:
+            raise HTTPException(403, "你没有移动到目标分类的权限")
+        if not db.get(Category, payload.category_id):
+            raise HTTPException(404, "目标分类不存在")
+        for asset in rows:
+            asset.category_id = payload.category_id
+        db.commit()
+        return {"ok": True, "count": len(rows), "cleanup_failed": 0}
+    if any(a.status in ("pending", "processing") for a in rows) or db.query(Job.id).filter(Job.asset_id.in_(ids), Job.status.in_(["pending", "processing"])).first():
+        raise HTTPException(409, "所选素材包含排队或分析中的任务，请等待完成或取消选择这些素材；本次未删除任何素材")
+    paths = {relative for a in rows for relative in (a.image_path, a.thumbnail_path) if relative}
+    db.query(Job).filter(Job.asset_id.in_(ids)).delete(synchronize_session=False)
+    for asset in rows:
+        db.delete(asset)
+    db.commit()
+    # Delete files only after the database commit succeeds; guard shared and unsafe paths.
+    failures = 0
+    root = settings.data_dir.resolve()
+    for relative in paths:
+        if db.query(Asset.id).filter(or_(Asset.image_path == relative, Asset.thumbnail_path == relative)).first():
+            continue
+        path = (root / relative.replace("\\", "/")).resolve()
+        try:
+            if not path.is_relative_to(root):
+                raise ValueError("素材路径不在数据目录内")
+            path.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            failures += 1
+            logger.exception("批量删除后的文件清理失败")
+    return {"ok": True, "count": len(rows), "cleanup_failed": failures}
 
 
 @app.get("/api/v1/assets/{asset_id}")

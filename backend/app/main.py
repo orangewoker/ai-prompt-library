@@ -38,7 +38,7 @@ async def lifespan(app: FastAPI):
             connection.execute(text("ALTER TABLE users ADD COLUMN avatar_path VARCHAR(500) DEFAULT ''"))
     if "template_role" not in {column["name"] for column in inspect(engine).get_columns("providers")}:
         with engine.begin() as connection:
-            connection.execute(text("ALTER TABLE providers ADD COLUMN template_role VARCHAR(10) NOT NULL DEFAULT 'system'"))
+            connection.execute(text("ALTER TABLE providers ADD COLUMN template_role VARCHAR(10) NOT NULL DEFAULT 'user'"))
     # 旧任务没有独立配置，worker 会回退到素材配置；新任务则记录本次使用的配置。
     job_columns = {column["name"] for column in inspect(engine).get_columns("jobs")}
     with engine.begin() as connection:

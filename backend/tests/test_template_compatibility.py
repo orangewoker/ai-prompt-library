@@ -8,9 +8,9 @@ from .conftest import auth_headers
 def test_template_modes_preserve_full_template_and_image():
     template = 'Only one English paragraph. ' * 2000
     image = 'data:image/jpeg;base64,abc'
-    standard = build_messages(template, image)
+    standard = build_messages(template, image, "system")
     assert standard[0] == {'role': 'system', 'content': template}
-    compat = build_messages(template, image, 'user')
+    compat = build_messages(template, image)
     assert len(compat) == 1 and compat[0]['role'] == 'user'
     assert compat[0]['content'][0]['text'].startswith(template)
     for messages in (standard, compat):
@@ -98,7 +98,20 @@ from app.main import app, engine
 from sqlalchemy import text
 with TestClient(app):
     with engine.connect() as connection:
-        assert connection.execute(text('SELECT template_role FROM providers WHERE id=1')).scalar() == 'system'
+        assert connection.execute(text('SELECT template_role FROM providers WHERE id=1')).scalar() == 'user'
 '''
     for _ in range(2):
         subprocess.run([sys.executable, '-c', script], cwd=Path(__file__).resolve().parents[1], env={**os.environ, 'DATA_DIR': str(tmp_path)}, check=True, capture_output=True)
+
+
+def test_new_provider_defaults_to_user_and_patch_preserves_system():
+    from app.models import Provider
+    assert Provider.__table__.c.template_role.default.arg == 'user'
+    assert Provider.__table__.c.template_role.server_default.arg == 'user'
+    with TestClient(app) as client:
+        headers = auth_headers(client)
+        provider = client.post('/api/v1/providers', headers=headers, json={'name': 'default mode', 'base_url': 'http://example.test/v1'}).json()
+        assert provider['template_role'] == 'user'
+        endpoint = f"/api/v1/providers/{provider['id']}"
+        assert client.patch(endpoint, headers=headers, json={'template_role': 'system'}).json()['template_role'] == 'system'
+        assert client.patch(endpoint, headers=headers, json={'name': 'preserved system'}).json()['template_role'] == 'system'

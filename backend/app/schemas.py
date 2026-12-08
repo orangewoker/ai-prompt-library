@@ -18,7 +18,7 @@ class CategoryPatch(BaseModel):
 
 
 class ProviderIn(BaseModel):
-    template_role: Literal["system", "user"] = "system"
+    template_role: Literal["system", "user"] = "user"
     name: str
     base_url: str
     api_key: str = ""
@@ -28,7 +28,7 @@ class ProviderIn(BaseModel):
 
 
 class ProviderPatch(BaseModel):
-    template_role: Literal["system", "user"] = "system"
+    template_role: Literal["system", "user"] = "user"
     name: str | None = None
     base_url: str | None = None
     api_key: str | None = None

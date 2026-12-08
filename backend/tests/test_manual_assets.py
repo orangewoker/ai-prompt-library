@@ -112,7 +112,7 @@ def test_reanalysis_uses_new_configuration_preserving_text_until_success(monkeyp
         headers = auth_headers(client)
         category = client.post("/api/v1/categories", headers=headers, json={"name": "重新分析测试"}).json()
         old_provider = client.post("/api/v1/providers", headers=headers, json={"name": "旧模型服务", "base_url": "http://old.test/v1", "models": ["old-model"]}).json()
-        new_provider = client.post("/api/v1/providers", headers=headers, json={"name": "新模型服务", "base_url": "http://new.test/v1", "models": ["new-model"]}).json()
+        new_provider = client.post("/api/v1/providers", headers=headers, json={"name": "新模型服务", "base_url": "http://new.test/v1", "models": ["new-model"], "template_role": "system"}).json()
         old_profile = client.get("/api/v1/prompt-profiles", headers=headers).json()[0]
         new_profile = client.post("/api/v1/prompt-profiles", headers=headers, json={"name": "新模板", "system_prompt": "使用新模板"}).json()
         created = client.post("/api/v1/assets/upload", headers=headers, data={"mode": "manual", "category_id": category["id"], "prompt_text": "用户修改"}, files={"files": ("reanalyze.png", png("lime"), "image/png")}).json()["items"][0]

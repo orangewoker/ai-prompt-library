@@ -36,7 +36,7 @@ def queue_job(job_id: int):
     executor.submit(process_job, job_id)
 
 
-def build_messages(template: str, image_url: str, template_role: str = "system"):
+def build_messages(template: str, image_url: str, template_role: str = "user"):
     instruction = "Process the attached image according to the provided instructions. Follow their output format and language requirements exactly."
     messages = []
     if template_role == "user":

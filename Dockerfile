@@ -1,4 +1,5 @@
-FROM node:22-alpine AS frontend-builder
+# Frontend output is platform-independent; avoid running npm under ARM emulation.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder
 WORKDIR /frontend
 COPY frontend/package*.json ./
 RUN npm ci

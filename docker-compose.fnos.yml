@@ -1,6 +1,6 @@
 services:
   visual-prompt-library:
-    image: allenpie/visual-prompt-library:latest
+    image: ghcr.io/orangewoker/ai-prompt-library:latest
     container_name: visual-prompt-library
     ports:
       - "8765:8765"

@@ -71,6 +71,7 @@ class Provider(Base):
     name: Mapped[str] = mapped_column(String(120))
     base_url: Mapped[str] = mapped_column(String(500))
     api_key: Mapped[str] = mapped_column(String(500), default="")
+    template_role: Mapped[str] = mapped_column(String(10), default="system", server_default="system")
     # 保留 model 作为旧版客户端的默认模型字段；新版模型列表存放在 provider_models。
     model: Mapped[str] = mapped_column(String(200), default="")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)

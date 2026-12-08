@@ -36,6 +36,38 @@ def queue_job(job_id: int):
     executor.submit(process_job, job_id)
 
 
+def build_messages(template: str, image_url: str, template_role: str = "system"):
+    instruction = "Process the attached image according to the provided instructions. Follow their output format and language requirements exactly."
+    messages = []
+    if template_role == "user":
+        instruction = template + "\n\n" + instruction
+    else:
+        messages.append({"role": "system", "content": template})
+    messages.append({"role": "user", "content": [
+        {"type": "text", "text": instruction},
+        {"type": "image_url", "image_url": {"url": image_url}},
+    ]})
+    return messages
+
+
+def response_text(body):
+    choices = body.get("choices") or []
+    if not choices:
+        raise RuntimeError("视觉模型没有返回 choices")
+    choice = choices[0]
+    reason = choice.get("finish_reason")
+    if reason == "length":
+        raise RuntimeError("模型输出被截断（finish_reason=length），请提高模板 Max Tokens 或减少输出长度后重试；旧提示词已保留")
+    if reason not in (None, "stop"):
+        raise RuntimeError(f"模型未正常完成文本输出（finish_reason={reason}）")
+    text = (choice.get("message") or {}).get("content") or ""
+    if isinstance(text, list):
+        text = "".join(part.get("text", "") for part in text if isinstance(part, dict))
+    if not isinstance(text, str) or not text.strip():
+        raise RuntimeError("视觉模型没有返回有效文本")
+    return text.strip()
+
+
 def process_job(job_id: int):
     db = SessionLocal()
     job = db.get(Job, job_id)
@@ -68,17 +100,16 @@ def process_job(job_id: int):
         if not model_name:
             raise RuntimeError("素材未选择要使用的 AI 模型")
         payload = {"model": model_name, "temperature": profile.temperature, "max_tokens": profile.max_tokens,
-                   "messages": [{"role": "system", "content": profile.system_prompt},
-                                {"role": "user", "content": [{"type": "text", "text": "请分析这张图片并输出最终完整提示词。"}, {"type": "image_url", "image_url": {"url": image_url}}]}]}
+                   "messages": build_messages(profile.system_prompt, image_url, provider.template_role)}
+        logger.info("AI请求 job_id=%s provider_id=%s model=%s profile_id=%s template_role=%s template_chars=%s max_tokens=%s",
+                    job_id, provider.id, model_name, profile.id, provider.template_role, len(profile.system_prompt), profile.max_tokens)
         with httpx.Client(timeout=180) as client:
             response = client.post(endpoint, headers=headers, json=payload)
             response.raise_for_status()
             body = response.json()
-        text = body.get("choices", [{}])[0].get("message", {}).get("content", "")
-        if isinstance(text, list):
-            text = "".join(part.get("text", "") for part in text if isinstance(part, dict))
-        if not text.strip():
-            raise RuntimeError("视觉模型没有返回有效文本")
+        logger.info("AI响应 job_id=%s finish_reason=%s usage=%s", job_id,
+                    (body.get("choices") or [{}])[0].get("finish_reason"), body.get("usage"))
+        text = response_text(body)
         asset.ai_original_text = text.strip(); asset.prompt_text = text.strip(); asset.status = "completed"; asset.error_message = ""
         asset.provider_id = provider.id; asset.model_name = model_name; asset.prompt_profile_id = profile.id
         job.status = "completed"; job.finished_at = datetime.now(timezone.utc); db.commit()

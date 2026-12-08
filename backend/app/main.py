@@ -36,6 +36,9 @@ async def lifespan(app: FastAPI):
     if "avatar_path" not in {column["name"] for column in inspect(engine).get_columns("users")}:
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE users ADD COLUMN avatar_path VARCHAR(500) DEFAULT ''"))
+    if "template_role" not in {column["name"] for column in inspect(engine).get_columns("providers")}:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE providers ADD COLUMN template_role VARCHAR(10) NOT NULL DEFAULT 'system'"))
     # 旧任务没有独立配置，worker 会回退到素材配置；新任务则记录本次使用的配置。
     job_columns = {column["name"] for column in inspect(engine).get_columns("jobs")}
     with engine.begin() as connection:
@@ -141,6 +144,7 @@ def serialize_provider(provider: Provider):
         "id": provider.id,
         "name": provider.name,
         "base_url": provider.base_url,
+        "template_role": provider.template_role,
         "api_key_masked": (provider.api_key[:3] + "••••••••" + provider.api_key[-4:]) if len(provider.api_key) > 7 else ("••••••••" if provider.api_key else ""),
         "model": provider.model,
         "models": models,

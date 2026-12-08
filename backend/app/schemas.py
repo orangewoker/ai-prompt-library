@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -17,6 +18,7 @@ class CategoryPatch(BaseModel):
 
 
 class ProviderIn(BaseModel):
+    template_role: Literal["system", "user"] = "system"
     name: str
     base_url: str
     api_key: str = ""
@@ -26,6 +28,7 @@ class ProviderIn(BaseModel):
 
 
 class ProviderPatch(BaseModel):
+    template_role: Literal["system", "user"] = "system"
     name: str | None = None
     base_url: str | None = None
     api_key: str | None = None
